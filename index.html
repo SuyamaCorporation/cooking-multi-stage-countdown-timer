@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>料理 マルチステージ 並列タイマー</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: 'Segoe UI', system-ui, sans-serif; }
+  @keyframes pulse-ring {
+    0% { transform: scale(1); opacity: 0.8; }
+    100% { transform: scale(1.3); opacity: 0; }
+  }
+  .done-pulse::before {
+    content: ''; position: absolute; inset: -4px; border-radius: 50%;
+    background: #22c55e; animation: pulse-ring 1s ease-out infinite;
+  }
+  .timer-card { transition: all 0.3s ease; }
+  .progress-bar { transition: width 0.5s linear; }
+  @keyframes fadeSlide { from { opacity:0; transform:translateY(-10px); } to { opacity:1; transform:none; } }
+  .new-card { animation: fadeSlide 0.3s ease; }
+  @keyframes shake { 0%,100%{transform:translateX(0)} 20%{transform:translateX(-5px)} 40%{transform:translateX(5px)} 60%{transform:translateX(-3px)} 80%{transform:translateX(3px)} }
+  .shake { animation: shake 0.5s ease; }
+</style>
+</head>
+<body class="bg-gradient-to-br from-orange-50 via-amber-50 to-yellow-50 min-h-screen">
+
+<div class="max-w-2xl mx-auto px-4 py-6">
+  <h1 class="text-3xl font-bold text-center text-orange-800 mb-1">🍳 料理 並列タイマー</h1>
+  <p class="text-center text-orange-500 text-sm mb-6">マルチステージ カウントダウン（最大8個同時）</p>
+
+  <!-- Add Timer -->
+  <div class="bg-white rounded-2xl shadow-md p-5 mb-5">
+    <h2 class="text-base font-semibold text-slate-700 mb-3">➕ タイマー追加</h2>
+    <div class="flex gap-2 flex-wrap">
+      <input id="taskName" type="text" placeholder="料理名・工程名" aria-label="タスク名"
+        maxlength="20"
+        class="flex-1 min-w-0 border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400">
+      <input id="taskMin" type="number" min="0" max="99" value="5" aria-label="分"
+        class="w-16 border border-slate-300 rounded-lg px-2 py-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-orange-400">
+      <span class="self-center text-slate-500 text-sm">分</span>
+      <input id="taskSec" type="number" min="0" max="59" value="0" aria-label="秒"
+        class="w-16 border border-slate-300 rounded-lg px-2 py-2 text-sm text-center focus:outline-none focus:ring-2 focus:ring-orange-400">
+      <span class="self-center text-slate-500 text-sm">秒</span>
+      <button onclick="addTimer()" aria-label="タイマー追加"
+        class="bg-orange-500 hover:bg-orange-600 text-white px-4 py-2 rounded-lg text-sm font-bold transition-colors">追加</button>
+    </div>
+
+    <!-- Presets -->
+    <div class="mt-3 flex flex-wrap gap-2">
+      <span class="text-xs text-slate-400 self-center">プリセット:</span>
+      <button onclick="addPreset('白米', 25, 0)" aria-label="白米25分プリセット"
+        class="bg-amber-100 hover:bg-amber-200 text-amber-800 px-3 py-1 rounded-full text-xs font-medium transition-colors">🍚 白米 25分</button>
+      <button onclick="addPreset('お湯沸騰', 5, 0)" aria-label="お湯5分プリセット"
+        class="bg-blue-100 hover:bg-blue-200 text-blue-800 px-3 py-1 rounded-full text-xs font-medium transition-colors">💧 お湯 5分</button>
+      <button onclick="addPreset('パスタ', 11, 0)" aria-label="パスタ11分プリセット"
+        class="bg-yellow-100 hover:bg-yellow-200 text-yellow-800 px-3 py-1 rounded-full text-xs font-medium transition-colors">🍝 パスタ 11分</button>
+      <button onclick="addPreset('目玉焼き', 3, 30)" aria-label="目玉焼き3分30秒プリセット"
+        class="bg-orange-100 hover:bg-orange-200 text-orange-800 px-3 py-1 rounded-full text-xs font-medium transition-colors">🍳 目玉焼き 3:30</button>
+      <button onclick="addPreset('浸水', 30, 0)" aria-label="浸水30分プリセット"
+        class="bg-green-100 hover:bg-green-200 text-green-800 px-3 py-1 rounded-full text-xs font-medium transition-colors">🌿 浸水 30分</button>
+    </div>
+  </div>
+
+  <!-- Timer List -->
+  <div id="timerList" class="space-y-3"></div>
+
+  <!-- All Clear -->
+  <div class="mt-4 flex justify-center gap-3">
+    <button onclick="clearDone()" aria-label="完了済みを削除"
+      class="bg-slate-200 hover:bg-slate-300 text-slate-700 px-4 py-2 rounded-xl text-sm font-medium transition-colors">
+      🧹 完了済みを削除
+    </button>
+    <button onclick="clearAll()" aria-label="全てクリア"
+      class="bg-red-100 hover:bg-red-200 text-red-700 px-4 py-2 rounded-xl text-sm font-medium transition-colors">
+      🗑️ 全クリア
+    </button>
+  </div>
+</div>
+
+<script>
+let timers = [];
+let audioCtx = null;
+
+function getAudioCtx() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  return audioCtx;
+}
+
+function beep(freq = 880, duration = 0.4, count = 3) {
+  try {
+    const ctx = getAudioCtx();
+    for (let i = 0; i < count; i++) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.frequency.value = freq;
+      osc.type = 'sine';
+      const start = ctx.currentTime + i * 0.5;
+      gain.gain.setValueAtTime(0.4, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
+      osc.start(start); osc.stop(start + duration);
+    }
+  } catch(e) {}
+}
+
+function notify(name) {
+  beep(880, 0.3, 3);
+  if ('Notification' in window && Notification.permission === 'granted') {
+    new Notification('⏰ タイマー完了!', { body: `${name} が完了しました！`, icon: '' });
+  }
+}
+
+if ('Notification' in window && Notification.permission === 'default') {
+  Notification.requestPermission();
+}
+
+function addPreset(name, min, sec) {
+  document.getElementById('taskName').value = name;
+  document.getElementById('taskMin').value = min;
+  document.getElementById('taskSec').value = sec;
+  addTimer();
+}
+
+function addTimer() {
+  if (timers.length >= 8) {
+    alert('最大8個まで追加できます。完了済みを削除してください。');
+    return;
+  }
+  const name = document.getElementById('taskName').value.trim() || 'タスク';
+  const min = parseInt(document.getElementById('taskMin').value) || 0;
+  const sec = parseInt(document.getElementById('taskSec').value) || 0;
+  const total = min * 60 + sec;
+  if (total <= 0) { alert('時間を入力してください。'); return; }
+
+  const id = Date.now();
+  timers.push({ id, name, total, remaining: total, running: false, done: false, intervalId: null });
+  renderTimers();
+  document.getElementById('taskName').value = '';
+  savePresets();
+}
+
+function startTimer(id) {
+  const t = timers.find(x => x.id === id);
+  if (!t || t.done) return;
+  if (t.running) {
+    clearInterval(t.intervalId);
+    t.running = false;
+  } else {
+    t.running = true;
+    t.intervalId = setInterval(() => {
+      t.remaining--;
+      if (t.remaining <= 0) {
+        t.remaining = 0;
+        t.running = false;
+        t.done = true;
+        clearInterval(t.intervalId);
+        notify(t.name);
+        const card = document.getElementById('card-' + id);
+        if (card) card.classList.add('shake');
+      }
+      updateCard(id);
+    }, 1000);
+  }
+  updateCard(id);
+}
+
+function resetTimer(id) {
+  const t = timers.find(x => x.id === id);
+  if (!t) return;
+  clearInterval(t.intervalId);
+  t.running = false;
+  t.done = false;
+  t.remaining = t.total;
+  updateCard(id);
+}
+
+function removeTimer(id) {
+  const t = timers.find(x => x.id === id);
+  if (t) clearInterval(t.intervalId);
+  timers = timers.filter(x => x.id !== id);
+  renderTimers();
+}
+
+function clearDone() {
+  timers.filter(t => t.done).forEach(t => clearInterval(t.intervalId));
+  timers = timers.filter(t => !t.done);
+  renderTimers();
+}
+
+function clearAll() {
+  if (!confirm('全てのタイマーを削除しますか？')) return;
+  timers.forEach(t => clearInterval(t.intervalId));
+  timers = [];
+  renderTimers();
+}
+
+function fmtTime(sec) {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function getColor(t) {
+  if (t.done) return { bg: 'bg-green-50', border: 'border-green-300', bar: 'bg-green-500', text: 'text-green-700', digit: 'text-green-600' };
+  const pct = t.remaining / t.total;
+  if (pct > 0.5) return { bg: 'bg-blue-50', border: 'border-blue-300', bar: 'bg-blue-500', text: 'text-blue-700', digit: 'text-blue-800' };
+  if (pct > 0.2) return { bg: 'bg-yellow-50', border: 'border-yellow-300', bar: 'bg-yellow-500', text: 'text-yellow-700', digit: 'text-yellow-800' };
+  return { bg: 'bg-red-50', border: 'border-red-300', bar: 'bg-red-500', text: 'text-red-700', digit: 'text-red-800' };
+}
+
+function cardHTML(t) {
+  const c = getColor(t);
+  const pct = t.total > 0 ? Math.max(0, (t.remaining / t.total) * 100) : 0;
+  return `
+  <div id="card-${t.id}" class="timer-card new-card ${c.bg} border-2 ${c.border} rounded-2xl p-4 shadow-sm">
+    <div class="flex items-center justify-between mb-2">
+      <span class="font-bold ${c.text} text-base truncate max-w-xs">${t.done ? '✅' : '⏱️'} ${escHTML(t.name)}</span>
+      <div class="flex gap-1">
+        <button onclick="startTimer(${t.id})" aria-label="${t.running ? '一時停止' : 'スタート'}"
+          class="text-xs px-3 py-1 rounded-lg font-bold transition-colors ${t.done ? 'bg-slate-200 text-slate-400 cursor-not-allowed' : t.running ? 'bg-yellow-400 hover:bg-yellow-500 text-white' : 'bg-blue-500 hover:bg-blue-600 text-white'}">
+          ${t.done ? '完了' : t.running ? '⏸ 停止' : '▶ 開始'}
+        </button>
+        <button onclick="resetTimer(${t.id})" aria-label="リセット"
+          class="text-xs px-3 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold transition-colors">↺</button>
+        <button onclick="removeTimer(${t.id})" aria-label="削除"
+          class="text-xs px-3 py-1 rounded-lg bg-red-100 hover:bg-red-200 text-red-600 font-bold transition-colors">✕</button>
+      </div>
+    </div>
+    <div class="text-4xl font-mono font-bold ${c.digit} text-center my-2">${fmtTime(t.remaining)}</div>
+    <div class="w-full bg-white/60 rounded-full h-3 overflow-hidden">
+      <div class="progress-bar ${c.bar} h-3 rounded-full" style="width:${pct}%"></div>
+    </div>
+    <div class="text-xs ${c.text} opacity-60 mt-1 text-right">${fmtTime(t.total)} 設定 / 残 ${fmtTime(t.remaining)}</div>
+  </div>`;
+}
+
+function escHTML(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+function renderTimers() {
+  const list = document.getElementById('timerList');
+  if (timers.length === 0) {
+    list.innerHTML = '<div class="text-center text-slate-400 py-8 text-sm">タイマーを追加してください。最大8個まで同時に動かせます。</div>';
+    return;
+  }
+  list.innerHTML = timers.map(t => cardHTML(t)).join('');
+}
+
+function updateCard(id) {
+  const t = timers.find(x => x.id === id);
+  if (!t) return;
+  const el = document.getElementById('card-' + id);
+  if (!el) return;
+  const c = getColor(t);
+  const pct = t.total > 0 ? Math.max(0, (t.remaining / t.total) * 100) : 0;
+  // Update digit
+  el.querySelector('.font-mono').textContent = fmtTime(t.remaining);
+  // Update progress bar
+  el.querySelector('.progress-bar').style.width = pct + '%';
+  // Update button text
+  const btn = el.querySelector('button');
+  if (!t.done) btn.textContent = t.running ? '⏸ 停止' : '▶ 開始';
+}
+
+function savePresets() {
+  const presets = timers.map(t => ({ name: t.name, total: t.total }));
+  localStorage.setItem('cooking_timer_presets', JSON.stringify(presets));
+}
+
+window.addEventListener('load', () => {
+  renderTimers();
+});
+</script>
+</body>
+</html>
